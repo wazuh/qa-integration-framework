@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 | Issue | Comment |
 |-------|---------|
+| [#41974](https://github.com/wazuh/wazuh/issues/41974) | The manager configuration is `wazuh-manager.yml`, written as YAML by the new `set_manager_conf`; the agent configuration stays XML. |
 
 ### Removed
 
