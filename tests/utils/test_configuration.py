@@ -84,6 +84,63 @@ def test_set_manager_conf_reads_current_file(tmp_path):
     assert conf.read_text() == MANAGER_TEMPLATE
 
 
+# Plain scalars that PyYAML's YAML 1.1 rules read differently from the manager's YAML 1.2 core typing.
+AMBIGUOUS_TEMPLATE = """\
+auth:
+  port: 1515
+remote:
+  legacy:
+    port: 01514
+    connection_overtake_time: 0o74
+  https:
+    global_prefix: 1:30
+    max_body_size: 0x100
+cluster:
+  name: yes
+  node_name: 2026-12-11
+  key: 1_000
+  hidden: ~
+logging:
+  log_format: off
+"""
+
+# The same values as the manager reads them, as set_manager_conf writes them back.
+AMBIGUOUS_UNCHANGED = """\
+remote:
+  legacy:
+    port: 1514
+    connection_overtake_time: 60
+  https:
+    global_prefix: "1:30"
+    max_body_size: 256
+cluster:
+  name: "yes"
+  node_name: "2026-12-11"
+  key: "1_000"
+  hidden: null
+logging:
+  log_format: "off"
+"""
+
+
+def test_set_manager_conf_keeps_the_other_sections_values_from_a_template():
+    """Changing one section leaves the values of the others as the manager reads them."""
+    lines = configuration.set_manager_conf({'auth': {'port': 1516}}, template=AMBIGUOUS_TEMPLATE)
+
+    assert ''.join(lines) == 'auth:\n  port: 1516\n' + AMBIGUOUS_UNCHANGED
+
+
+def test_set_manager_conf_keeps_the_other_sections_values_from_the_current_file(tmp_path):
+    """The same holds when the starting point is the configuration file on disk."""
+    conf = tmp_path / 'wazuh-manager.yml'
+    conf.write_text(AMBIGUOUS_TEMPLATE)
+
+    with patch('wazuh_testing.utils.configuration.WAZUH_CONF_PATH', str(conf)):
+        lines = configuration.set_manager_conf({'auth': {'disabled': True}})
+
+    assert ''.join(lines) == 'auth:\n  disabled: true\n' + AMBIGUOUS_UNCHANGED
+
+
 def test_set_manager_conf_rejects_non_mapping():
     """A configuration that is not a mapping is refused."""
     with pytest.raises(ValueError):

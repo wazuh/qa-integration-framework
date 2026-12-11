@@ -3,6 +3,7 @@
 # This program is free software; you can redistribute it and/or modify it under the terms of GPLv2
 import os
 import json
+import re
 import xml.etree.ElementTree as ET
 
 from copy import deepcopy
@@ -46,6 +47,32 @@ def write_wazuh_conf(wazuh_conf: Union[List[str], str]) -> None:
     file.write_file(WAZUH_CONF_PATH, wazuh_conf)
 
 
+class _YamlCoreLoader(yaml.SafeLoader):
+    """Types plain scalars by the YAML 1.2 core schema, as the manager reads its configuration.
+
+    PyYAML's own rules are YAML 1.1's: `yes` is a boolean, `017` an octal 15, `1:30` the integer 90 and
+    `2026-12-11` a date, where the manager reads the strings `yes`, `1:30` and `2026-12-11` and the integer 17.
+    """
+
+
+_YamlCoreLoader.yaml_implicit_resolvers = {}
+for _tag, _pattern, _first in (
+        ('null', r'~|null|Null|NULL|', ['~', 'n', 'N', '']),
+        ('bool', r'true|True|TRUE|false|False|FALSE', list('tTfF')),
+        ('int', r'[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+', list('-+0123456789')),
+        ('float', r'[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?|[-+]?\.(inf|Inf|INF)|\.(nan|NaN|NAN)',
+         list('-+.0123456789'))):
+    _YamlCoreLoader.add_implicit_resolver('tag:yaml.org,2002:' + _tag, re.compile(f'^(?:{_pattern})$'), _first)
+
+
+def _core_int(loader, node):
+    text = loader.construct_scalar(node)
+    return int(text[2:], 8 if text[1] == 'o' else 16) if text[:2] in ('0o', '0x') else int(text, 10)
+
+
+_YamlCoreLoader.add_constructor('tag:yaml.org,2002:int', _core_int)
+
+
 class _QuotedStringDumper(yaml.SafeDumper):
     """Dumps every string value double-quoted; keys stay plain unless PyYAML needs to quote them.
 
@@ -70,7 +97,8 @@ _QuotedStringDumper.add_representer(str, _QuotedStringDumper.represent_str)
 def set_manager_conf(sections: dict, template: Union[List[str], str] = None) -> List[str]:
     """
     Set sections of the manager configuration (`wazuh-manager.yml`). Each section given replaces the whole
-    top-level section of that name, or is appended when the document has none.
+    top-level section of that name, or is appended when the document has none. The configuration is read with the
+    manager's YAML 1.2 core typing, so the values of the other sections are written back unchanged.
 
     Args:
         sections (dict): Section name to its content, e.g. `{'remote': {'legacy': {'port': 1514}}}`.
@@ -83,7 +111,7 @@ def set_manager_conf(sections: dict, template: Union[List[str], str] = None) -> 
         ValueError: If the configuration is not a YAML mapping.
     """
     raw = get_wazuh_conf() if template is None else template
-    document = yaml.safe_load(''.join(raw) if isinstance(raw, list) else raw) or {}
+    document = yaml.load(''.join(raw) if isinstance(raw, list) else raw, Loader=_YamlCoreLoader) or {}
     if not isinstance(document, dict):
         raise ValueError('The manager configuration must be a YAML mapping')
 
